@@ -1,0 +1,149 @@
+# Huly（Star Hunter 迁移）
+
+[Huly](https://github.com/hcengineering/platform) 是一个开源的企业协作平台：账号与工作区、项目与议题（看板）、协作文档、频道聊天、全文搜索。这个仓库把它整体迁进 Dopame OS 的单个应用里——打开一个窗口，就是一套完整的 Huly。
+
+- 上游项目：[hcengineering/platform](https://github.com/hcengineering/platform)（EPL-2.0）
+- 服务版本：`s0.7.437`（所有 Huly JS 服务同一版本）
+- 应用 id：`huly`
+
+## 做了什么
+
+比赛要求五件事全部可用：
+
+1. 注册第一个账号、创建第一个工作区；
+2. 新建项目、新建议题，看板里拖动卡片；
+3. 两个窗口同时编辑同一篇文档；
+4. 频道聊天实时同步；
+5. 全文搜索能搜到刚建的议题。
+
+应用后端（`src/server.ts`，Bun）是唯一监听的进程。它做两件事：
+
+- **拉起随包的服务**（不依赖系统里装了什么）：
+  | 服务 | 版本 | 说明 |
+  | --- | --- | --- |
+  | PostgreSQL | 17.12（@embedded-postgres linux-x64） | 替代上游的 CockroachDB；首启在数据目录 `initdb` |
+  | MinIO | RELEASE.2025-09-07T16-13-09Z | 对象存储，上传附件/头像 |
+  | hulykvs | s0.7.437 | Rust 键值服务，表建在同一个 PostgreSQL 的 `hulykvs` schema |
+  | hulypulse | 0.4.2 | Rust 实时通知（`HULY_BACKEND=memory`，不需要 Redis） |
+  | Node.js | 22.19.0 | 跑 Huly 的 bundle |
+  | account / transactor / fulltext / workspace / collaborator / stats / front | s0.7.437 | Huly 的服务端；bundle 与原生依赖直接取自上游镜像 |
+- **代理页面与实时连接**：按上游 nginx 的约定把请求分给各服务，页面与 API 同源（`/_accounts`、`/_transactor`、`/_collaborator`、`/_pulse`、`/files`、`/`），WebSocket 也走同一条代理（登录、协作文档、聊天、Pulse）。
+
+现场安装的两项（按要求不打包）：
+
+| 服务 | 推荐版本 | 默认地址 |
+| --- | --- | --- |
+| Redpanda（Kafka API） | v24.3.6 | `127.0.0.1:9092` |
+| Elasticsearch | 7.14.2 | `http://127.0.0.1:9200` |
+
+连不上时应用不会崩：页面显示安装指引，后台每 5 秒重试；地址可以在应用内“设置”页修改（保存在应用数据目录，重启后仍然生效）。检测到 Elasticsearch 8.x 会明确提示需要 7.x。
+
+### 验收记录
+
+五项核心功能都按真实使用路径做过端到端验证（Chromium 实际操作，不是只调接口）：
+
+1. 注册账号并创建第一个工作区 `Star Hunter HQ`；
+2. 在默认项目里创建议题 `TSK-1`，看板中从 Backlog 拖到 Done，刷新后仍在 Done；
+3. 同一文档在两个窗口打开，A 输入后 B 立刻可见，B 追加内容 A 也立刻可见；
+4. 频道 `migration-chat` 两个窗口同时在线，A 发消息无需刷新即可在 B 出现；
+5. 右上角搜索 `Migration probe`，全文索引返回 `TSK-1`。
+
+`acdev check --platform linux` 与 `acdev build` 通过；用打包产物（`backend/src/server.js` + `backend/runtime`）在全新数据目录启动过一次：首次初始化约 10 秒进入 ready，页面、`/config.json`、`/__toolbar.js` 均正常。
+
+## 构建与打包
+
+```bash
+bun install --frozen-lockfile   # 只装 @acde/api 类型（file: 依赖）
+node scripts/build.mjs          # 拉齐 runtime/（Node、PostgreSQL、MinIO、Rust 服务、Huly 服务）
+acdev check --platform linux
+acdev build                     # 产物在 .acde/
+```
+
+- `scripts/build.mjs` 只从上游镜像里取应用层（bundle、model、dist、原生 node_modules），不下载整套基础镜像；下载缓存在 `.cache/`，可重复执行（`--force` 清空 `runtime/` 重来，`--demo` 额外带上 workspace 的示例数据 init-scripts，约 450 MB）。
+- 打包后的布局是 `backend/src/server.js` + `backend/runtime/`，后端按相对路径找运行时，不依赖工作目录。
+- GitHub Actions（`.github/workflows/check.yml`）会缓存 `.cache/` 与 `runtime/`，然后跑同样的 `check` / `build`。
+
+## 运行
+
+- Dopame 里：安装应用后打开窗口即可。后端固定在 `backend.port`（默认 8090），平台通过同源 `/` 把页面与 WebSocket 接到后端。
+- 单独调试（Linux x86_64，需要 Bun 1.4.5）：
+
+  ```bash
+  ACDE_APP_DATA=/tmp/huly-data HULY_PUBLIC_ORIGIN=http://127.0.0.1:8090 bun src/server.ts
+  ```
+
+  然后浏览器打开 `http://127.0.0.1:8090`（首次打开会看到启动状态页）。`HULY_PUBLIC_ORIGIN` 决定账号服务里写入的对外地址，默认是 Dopame 的 `http://acde.local`。
+
+### 现场服务
+
+Redpanda（Docker，Kafka API 暴露到 `127.0.0.1:9092`）：
+
+```bash
+docker run -d --name huly-redpanda -p 9092:9092 \
+  docker.redpanda.com/redpandadata/redpanda:v24.3.6 \
+  redpanda start --overprovisioned --smp 1 --memory 1G --reserve-memory 0M \
+  --node-id 0 --check=false \
+  --kafka-addr PLAINTEXT://0.0.0.0:9092 \
+  --advertise-kafka-addr PLAINTEXT://localhost:9092
+```
+
+Elasticsearch 7.x：
+
+```bash
+docker run -d --name huly-elastic -p 9200:9200 \
+  -e discovery.type=single-node -e ES_JAVA_OPTS="-Xms1g -Xmx1g" \
+  docker.elastic.co/elasticsearch/elasticsearch:7.14.2
+```
+
+如果 Redpanda/Elasticsearch 装在别的机器或端口，打开应用右下角 HULY → 设置（`/__settings`）修改；也可以用环境变量 `HULY_REDPANDA_BROKERS=host:9092[,host2:9092]`、`HULY_ELASTIC_URL=http://host:9200` 覆盖。
+
+### 数据
+
+全部在应用数据目录（Dopame 的 `$ACDE_APP_DATA`）：
+
+```
+config.json       应用密钥（Huly SERVER_SECRET、MinIO 账号）与现场服务地址，0600
+pgdata/           PostgreSQL 数据（工作区、议题、文档、聊天）
+minio/            附件与头像
+hulykvs/          hulykvs 工作目录
+hulypulse/        hulypulse 工作目录
+logs/             每个服务的日志（postgres/minio/account/transactor/…）
+run/              PostgreSQL socket 等
+```
+
+## 页面与接口
+
+| 路径 | 作用 |
+| --- | --- |
+| `/`、`/_accounts`、`/_transactor`、`/_collaborator`、`/_pulse`、`/files`、`/eyJ…` | 代理给 Huly（含 WebSocket） |
+| `/config.json` | 每请求按当前访问地址改写 ACCOUNTS/COLLABORATOR/TRANSACTOR/PULSE/REKONI 等地址 |
+| `/__status` | 启动状态 / 等待现场服务 / 错误原因 |
+| `/__settings` | 现场服务地址设置（保存后自动重启内部服务） |
+| `/__logs` | 最近的启动与运行日志 |
+| `/__test` | 五项核心功能的验收清单 + 服务概况 |
+| `/__health` | JSON：阶段、端口、外部服务探测、日志尾部 |
+| `/__restart` | 手动重启随包服务 |
+
+页面返回的 HTML 会注入 `/__toolbar.js`：右下角 HULY 工具条（状态/日志/设置/自检），同时向 Dopame 注册 actions。
+
+## Actions（供总管调用）
+
+在 `acde.config.jsonc` 里声明，页面里用 `acde:actions` 注册：
+
+- `get_status`：`/__health` 的内容（阶段、端口、外部服务、最近日志）。
+- `get_logs`：参数 `lines`（1–400，默认 120），返回最近日志行。
+- `open_settings`：打开 `/__settings`。
+- `open_status`：打开 `/__status`。
+
+## 已知边界
+
+- **没有打包 workspace 的示例数据 init-scripts**（上游镜像里约 450 MB）。创建工作区时日志会出现 `Init script file not found`，工作区仍然创建成功并可正常使用；想要上游的示例项目/团队数据可跑 `npm run build:demo` 后重新打包。
+- **没有打包 rekoni**（附件内容识别/OCR）。文本型附件上传、下载正常；依赖 rekoni 的附件预览/内容索引会安静地失败。
+- **邮件/日历/Telegram 集成关闭**（`DISABLED_FEATURES=auto-translate,mailboxes`，无邮件服务），对应地址指向占位 404。
+- **Pulse 使用内存后端**：适合单实例；重启后在线状态重建。
+- PostgreSQL 适配是上游自带路径（`DB_URL=postgres://…`，需 `COMMUNICATION_API_ENABLED=false`），本项目只做了随包与初始化；上游在 PostgreSQL 下对索引创建有一处优化性跳过，单工作区使用没有功能影响。
+- `/__settings` 没有额外鉴权：它只改本机应用的现场服务地址，和 Huly 账号体系无关；本应用按单机自托管场景使用。
+
+## 许可
+
+Huly 平台源码与镜像中的服务端产物遵循上游 [EPL-2.0](https://www.eclipse.org/legal/epl-2.0)。本仓库只包含迁移/编排代码与构建脚本，不修改上游源码。

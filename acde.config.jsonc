@@ -1,27 +1,65 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
+  // Huly 平台（hcengineering/platform）的整体迁移：
+  // 页面由后端给出（entry "/"），后端把 Huly 的前端与 API 代理到本机随包拉起的服务，
+  // 同时拉起 PostgreSQL / MinIO / hulykvs，以及 account / transactor / fulltext /
+  // workspace / collaborator / front 这些 Huly 进程。
+  //
+  // Redpanda 与 Elasticsearch 按比赛要求由现场安装，地址可在应用内 /__settings 修改，
+  // 连不上时页面会显示安装提示并每 5 秒重试，不会崩溃。
+  //
+  // framework "none"：Huly 的服务端产物是在上游镜像里编好的（见 scripts/build.mjs），
+  // 打包前先跑 `npm run build` 把 runtime/ 拉齐，再让 acdev 原样拷进包里的 backend/runtime。
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
-  // copied into the package at build time.
-  "icon": "application-x-executable",
-  "entry": "index.html",
-  // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
-  // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
-  // "fs": { "roots": ["documents"] }
-  // (desktop, documents, downloads, music, pictures, videos).
+  "id": "huly",
+  "label": "Huly",
+  "icon": "icon.svg",
+  "framework": "none",
+  "entry": "/",
+  "size": [1440, 900],
+  "multiple": true,
+  // 总管（系统 agent）可以调用这些动作：状态、日志、打开设置/状态页。
+  // 处理函数在页面里注册（src/pages/toolbar.ts 注入的 /__toolbar.js），数据来自后端的 /__health。
+  "actions": [
+    {
+      "name": "get_status",
+      "description": "查看 Huly 在本机是否已经跑起来：返回 phase（starting/waiting/ready/error）、当前阶段、随包服务端口、现场 Redpanda/Elasticsearch 的探测结果和最近日志。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "get_logs",
+      "description": "读取 Huly 应用与随包服务的最近日志（默认 120 行，最多 400 行）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lines": { "type": "number", "description": "要返回的日志行数，1-400，默认 120" }
+        },
+        "additionalProperties": false
+      },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "open_settings",
+      "description": "打开应用设置页（/__settings）：现场 Redpanda 与 Elasticsearch 的地址，保存后应用会自动重启内部服务。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "open_status",
+      "description": "打开应用状态页（/__status）：启动阶段、外部服务连接情况、失败原因与日志入口。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ],
   "capabilities": {},
-  // optional: capabilities the app can run without; they are not imported statically but taken with
-  // await import('acde:<name>'), which rejects where the platform lacks them.
   "optional": [],
-  // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
   "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
   "requests": [],
-  "schemes": []
+  "schemes": [],
+  "backend": {
+    "entry": "src/server.ts",
+    "port": 8090,
+    // scripts/build.mjs 把随包的 Node、PostgreSQL、MinIO、Rust 服务与 Huly 服务放到 runtime/，
+    // acdev build 按原相对路径拷进 backend/；运行期相对后端文件找 backend/runtime。
+    "files": ["runtime"]
+  }
 }

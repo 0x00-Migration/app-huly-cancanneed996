@@ -1,11 +1,12 @@
 {
-  "name": "my-app",
+  "name": "app-huly-cancanneed996",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "acdev dev",
-    "build": "acdev build",
-    "check": "acdev check"
+    "check": "acdev check",
+    "build": "node scripts/build.mjs",
+    "build:demo": "node scripts/build.mjs --demo"
   },
   "devDependencies": {
     "@acde/api": "file:./.acde-sdk"
