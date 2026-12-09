@@ -1,4 +1,4 @@
-// 注入到 Huly 页面里的工具条与 Dopame actions 桥接。
+// 注入到 Huly 页面里的工具条、无障碍增强与 Dopame actions 桥接。
 export function toolbarScript (): string {
   return `(() => {
   if (window.__hulyAcdeToolbar) return
@@ -19,11 +19,13 @@ export function toolbarScript (): string {
 
   const bar = document.createElement('div')
   bar.id = 'acde-huly-bar'
+  bar.setAttribute('role', 'toolbar')
+  bar.setAttribute('aria-label', 'Huly application toolbar')
   bar.innerHTML = '<b>HULY</b><span class="phase" data-phase>·</span>' +
-    '<a href="/__status" target="_blank" rel="noopener">状态</a>' +
-    '<a href="/__logs" target="_blank" rel="noopener">日志</a>' +
-    '<a href="/__settings" target="_blank" rel="noopener">设置</a>' +
-    '<a href="/__test" target="_blank" rel="noopener">自检</a>'
+    '<a href="/__status" target="_blank" rel="noopener" aria-label="Open status page">状态</a>' +
+    '<a href="/__logs" target="_blank" rel="noopener" aria-label="Open logs page">日志</a>' +
+    '<a href="/__settings" target="_blank" rel="noopener" aria-label="Open settings page">设置</a>' +
+    '<a href="/__test" target="_blank" rel="noopener" aria-label="Open self-check page">自检</a>'
   document.body.appendChild(bar)
 
   const phase = bar.querySelector('[data-phase]')
@@ -35,6 +37,44 @@ export function toolbarScript (): string {
   }
   void refresh()
   setInterval(refresh, 30000)
+
+  // 无障碍增强：给 Huly UI 里缺少 aria-label 的关键控件补上名字，
+  // 让总管（AI agent）能通过控件名读取和点击。MutationObserver 监听 DOM 变化，
+  // 新元素出现时自动扫描并补标签。已标注的不会重复处理。
+  const a11yRules = [
+    { sel: 'button[class*="icon"]', label: function (el) { return el.title || el.getAttribute('aria-label') || 'Icon button' } },
+    { sel: '[data-testid="search-button"], #statusbar-search', label: function () { return 'Search' } },
+    { sel: 'input[placeholder*="Search"]', label: function (el) { return el.placeholder || 'Search input' } },
+    { sel: 'input[placeholder*="channel" i]', label: function (el) { return el.placeholder || 'Channel name' } },
+    { sel: '.ProseMirror[contenteditable="true"]', label: function () { return 'Document editor' } },
+    { sel: 'button[class*="sidebar"][class*="toggle"], [data-testid="sidebar-toggle"]', label: function () { return 'Toggle sidebar' } },
+    { sel: '[class*="navigator"] button:not([aria-label])', label: function (el) { return el.textContent.trim() || 'Navigation button' } },
+    { sel: 'div[class*="chat"] textarea, div[class*="chat"] input[placeholder*="message" i]', label: function (el) { return el.placeholder || 'Chat message input' } },
+    { sel: 'div[class*="board"] div[class*="card"]', label: function (el) { var t = el.querySelector('[class*="title"]'); return (t && t.textContent.trim()) || 'Board card' } },
+    { sel: '[class*="kanban"] [class*="column"] > [class*="header"]', label: function (el) { return el.textContent.trim() || 'Board column' } }
+  ]
+  var labeled = new WeakSet()
+  function applyA11y () {
+    for (var i = 0; i < a11yRules.length; i++) {
+      var rule = a11yRules[i]
+      var els = document.querySelectorAll(rule.sel)
+      for (var j = 0; j < els.length; j++) {
+        var el = els[j]
+        if (labeled.has(el)) continue
+        if (el.getAttribute('aria-label')) { labeled.add(el); continue }
+        var text = el.textContent.trim()
+        if (text && text.length < 80) {
+          el.setAttribute('aria-label', text)
+        } else {
+          el.setAttribute('aria-label', rule.label(el))
+        }
+        labeled.add(el)
+      }
+    }
+  }
+  applyA11y()
+  var mo = new MutationObserver(function () { setTimeout(applyA11y, 100) })
+  mo.observe(document.body || document.documentElement, { childList: true, subtree: true })
 
   ;(async () => {
     try {
@@ -57,6 +97,15 @@ export function toolbarScript (): string {
       m.handle('open_status', async () => {
         window.open('/__status', '_blank')
         return { ok: true, output: { path: '/__status' } }
+      })
+      m.handle('open_test', async () => {
+        window.open('/__test', '_blank')
+        return { ok: true, output: { path: '/__test' } }
+      })
+      m.handle('restart_services', async () => {
+        const res = await fetch('/__restart', { method: 'POST' })
+        if (!res.ok) return { ok: false, error: { code: 'RESTART_FAILED', message: 'HTTP ' + res.status } }
+        return { ok: true, output: { message: 'Restart initiated' } }
       })
       m.handle('search', async (args) => {
         const q = String(args?.q ?? '').trim()

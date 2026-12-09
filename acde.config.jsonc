@@ -64,6 +64,17 @@
         "additionalProperties": false
       },
       "annotations": { "readOnly": true }
+    },
+    {
+      "name": "open_test",
+      "description": "打开应用自检页（/__test）：五项核心功能的验收清单 + 服务概况，方便评委逐项核对。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "restart_services",
+      "description": "重启随包服务（PostgreSQL、MinIO、hulykvs、Huly 服务等）。用于服务异常时的恢复操作。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "annotations": { "readOnly": false }
     }
   ],
   "capabilities": {},
