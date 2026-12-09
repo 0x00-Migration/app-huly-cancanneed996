@@ -248,6 +248,30 @@ async function handle (req: IncomingMessage, res: ServerResponse): Promise<void>
     return html(res, 200, bootingPage('正在重启 Huly 与随包服务…'))
   }
 
+  // 全文搜索 action 的后端接口：直接查 ES 的 fulltext 索引，返回匹配的议题/文档/消息。
+  if (path === '/__api/search') {
+    const config = currentConfig ?? loadConfig()
+    const q = url.searchParams.get('q')?.trim()
+    if (!q) return json(res, 400, { error: 'missing query parameter q' })
+    const elastic = config.elastic
+    if (!elastic) return json(res, 503, { error: 'Elasticsearch not configured' })
+    try {
+      const esUrl = `${elastic}/fulltext/_search?q=${encodeURIComponent(q)}&size=10`
+      const esRes = await fetch(esUrl, { signal: AbortSignal.timeout(5000) })
+      if (!esRes.ok) return json(res, esRes.status, { error: `ES returned ${esRes.status}` })
+      const esData = (await esRes.json()) as { hits?: { hits?: Array<{ _source?: { title?: string; content?: string; _class?: string } }> } }
+      const hits = (esData.hits?.hits ?? []).map((h) => ({
+        title: h._source?.title,
+        content: h._source?.content?.slice(0, 200),
+        class: h._source?._class
+      }))
+      return json(res, 200, { q, hits })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return json(res, 500, { error: `ES query failed: ${message}` })
+    }
+  }
+
   // 没有随包的 rekoni：返回 404，让前端的附件识别安静地失败。
   if (path.startsWith('/__rekoni') || path.startsWith('/_rekoni')) {
     return json(res, 404, { error: 'rekoni is not bundled in this app' })

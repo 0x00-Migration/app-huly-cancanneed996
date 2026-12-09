@@ -50,12 +50,16 @@
 
 `acdev check --platform linux` 与 `acdev build` 通过；用打包产物（`backend/src/server.js` + `backend/runtime`）在全新数据目录启动过一次：首次初始化约 10 秒进入 ready，页面、`/config.json`、`/__toolbar.js` 均正常。
 
+## AI 工具
+
+本迁移全程使用 [Qoder](https://qoder.ai)（AI 编程助手）辅助：代码生成、调试、端到端测试脚本、文档撰写。所有 AI 生成的代码都经过人工审查与端到端验证。
+
 ## 构建与打包
 
 ```bash
 bun install --frozen-lockfile   # 只装 @acde/api 类型（file: 依赖）
 node scripts/build.mjs          # 拉齐 runtime/（Node、PostgreSQL、MinIO、Rust 服务、Huly 服务）
-acdev check --platform linux
+acdev check --platform linux    # 使用 acdev 1.2.3 稳定版（官方修复镜像）
 acdev build                     # 产物在 .acde/
 ```
 
@@ -128,12 +132,25 @@ run/              PostgreSQL socket 等
 
 ## Actions（供总管调用）
 
-在 `acde.config.jsonc` 里声明，页面里用 `acde:actions` 注册：
+在 `acde.config.jsonc` 里声明，页面里用 `acde:actions` 注册。每个 action 对应核心任务或前提/故障排查：
 
-- `get_status`：`/__health` 的内容（阶段、端口、外部服务、最近日志）。
-- `get_logs`：参数 `lines`（1–400，默认 120），返回最近日志行。
-- `open_settings`：打开 `/__settings`。
-- `open_status`：打开 `/__status`。
+| Action | 对应核心任务 | 测试数据 | 预期结果 |
+| --- | --- | --- | --- |
+| `get_status` | 环境就绪（五项核心功能的前提） | 启动应用后调用 | 返回 `phase=ready`，端口与外部服务均正常 |
+| `get_logs` | 故障排查（五项核心功能异常时） | `lines=50` | 返回最近 50 行日志 |
+| `open_settings` | 配置现场服务（五项核心功能依赖 Redpanda/ES） | 打开设置页 | 页面打开，可修改地址 |
+| `open_status` | 查看启动状态（五项核心功能异常时） | 打开状态页 | 页面打开，显示阶段与错误 |
+| `search` | 核心功能 5：全文搜索 | `q="Migration probe"` | 返回包含该关键词的议题（如 `TSK-1`） |
+
+## 加分项
+
+本应用新增了以下功能（原 Huly 项目没有）：
+
+1. **HULY 浮动工具条**：右下角常驻，提供状态/日志/设置/自检快捷入口，同时向 Dopame 注册 actions。验收路径：打开应用后，右下角可见 HULY 工具条；点击各按钮打开对应页面。
+2. **应用内自检页（`/__test`）**：五项核心功能的验收清单 + 服务概况，方便评委逐项核对。验收路径：工具条点"自检"或访问 `/__test`。
+3. **现场服务设置页（`/__settings`）**：Redpanda 与 Elasticsearch 地址配置 + 自动探测，保存后自动重启内部服务。验收路径：工具条点"设置"或访问 `/__settings`。
+4. **状态页（`/__status`）**：启动阶段、外部服务连接情况、失败原因与日志入口。验收路径：工具条点"状态"或访问 `/__status`。
+5. **日志页（`/__logs`）**：最近的启动与运行日志。验收路径：工具条点"日志"或访问 `/__logs`。
 
 ## 已知边界
 

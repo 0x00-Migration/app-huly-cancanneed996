@@ -58,6 +58,14 @@ export function toolbarScript (): string {
         window.open('/__status', '_blank')
         return { ok: true, output: { path: '/__status' } }
       })
+      m.handle('search', async (args) => {
+        const q = String(args?.q ?? '').trim()
+        if (!q) return { ok: false, error: { code: 'INVALID_ARGS', message: 'missing q' } }
+        const res = await fetch('/__api/search?q=' + encodeURIComponent(q), { cache: 'no-store' })
+        if (!res.ok) return { ok: false, error: { code: 'SEARCH_FAILED', message: 'HTTP ' + res.status } }
+        const data = await res.json()
+        return { ok: true, output: data }
+      })
     } catch (err) {
       // 在普通浏览器里打开时没有 acde:actions，忽略即可。
     }

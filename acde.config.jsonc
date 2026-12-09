@@ -16,6 +16,9 @@
   "icon": "icon.svg",
   "framework": "none",
   "entry": "/",
+  // Huly 栈（Postgres + MinIO + 7 个 Node 服务 + hulykvs/pulse）是重后端，
+  // 按 Q19 设置 heapMb 1024，让沙箱上限到 4 GiB（默认 1 GiB 会 OOM）。
+  "heapMb": 1024,
   "size": [1440, 900],
   "multiple": true,
   // 总管（系统 agent）可以调用这些动作：状态、日志、打开设置/状态页。
@@ -48,6 +51,19 @@
       "name": "open_status",
       "description": "打开应用状态页（/__status）：启动阶段、外部服务连接情况、失败原因与日志入口。",
       "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "search",
+      "description": "全文搜索：在 Huly 的议题、文档、消息里搜索关键词，返回匹配结果（标题、内容摘要、类型）。对应核心功能 5。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": { "type": "string", "description": "搜索关键词" }
+        },
+        "required": ["q"],
+        "additionalProperties": false
+      },
+      "annotations": { "readOnly": true }
     }
   ],
   "capabilities": {},
