@@ -39,8 +39,8 @@ export const V = {
   huly: 's0.7.437',
   node: '22.19.0',
   postgres: '17.12.0-beta.19',
-  // MinIO 社区版：Homebrew bottle（dl.min.io 的社区版二进制 2026 年起全部 410）。
-  // MinIO 官方 Docker 镜像（latest 停在 RELEASE.2025-09-07；社区二进制下载站已关闭）
+  // MinIO 社区版最后一个发布（dl.min.io 的社区版二进制已 410，Docker Hub 的 minio/minio 要登录），
+  // 取 GitHub 发布页上的官方 linux-amd64 二进制，按下面的 MINIO_SHA256 校验
   minio: 'RELEASE.2025-09-07T16-13-09Z',
   hulykvs: 's0.7.437',
   hulypulse: '0.4.2'
@@ -228,22 +228,23 @@ function hydrateSymlinks (dest) {
 
 // ---------------------------------------------------------------- MinIO
 
+// 与 GitHub 发布页上的 minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z.sha256sum 一致
+const MINIO_SHA256 = '7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f'
+
 async function fetchMinio () {
-  head(`MinIO ${V.minio}（官方镜像里的二进制）`)
+  head(`MinIO ${V.minio}（GitHub 发布页的官方二进制）`)
   const target = join(RUNTIME, 'minio', 'minio')
   if (!FORCE && existsSync(target) && size(target) > 20_000_000) return console.log('   已有，跳过')
 
-  const image = await getImage('minio/minio', V.minio, CACHE)
-  const { index, archive } = await findLayer(image, CACHE, (names) => layerHasFile(names, 'minio'), {
-    maxLayers: 12
+  const name = `minio.linux-amd64.${V.minio}`
+  const binary = join(CACHE, name)
+  await download(`https://github.com/minio/minio/releases/download/${V.minio}/${name}`, binary, {
+    retries: 4,
+    minBytes: 20_000_000
   })
-  const staging = join(CACHE, 'minio-staging')
-  clearDir(staging)
-  ensureDir(staging)
-  untar(archive, staging, { flags: '-xzf' })
-  const binary = findFile(staging, 'minio')
-  if (!binary) throw new Error('镜像里找不到 minio 可执行文件')
-  console.log(`   minio 在层 ${index}`)
+  const actual = sha256(binary)
+  if (actual !== MINIO_SHA256) throw new Error(`MinIO 校验不通过：${actual}（应为 ${MINIO_SHA256}）`)
+  console.log('   sha256 校验通过')
   ensureDir(dirname(target))
   cpSync(binary, target)
   makeExecutable(target)
